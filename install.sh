@@ -65,6 +65,7 @@ RECONFIGURE=0
 UNINSTALL=0
 XUI_VERSION=""
 CHECK_ONLY=0
+NO_WARP=0
 FAIL_COUNT=0
 IMPORT_DB=""
 IMPORTED_NOW=0
@@ -226,9 +227,10 @@ version_ge() {
 print_usage() {
     if [[ "$UI_LANG" == en ]]; then
         cat << EOF
-Usage: sudo bash ${0##*/} [--reconfigure | --check | --uninstall]
+Usage: sudo bash ${0##*/} [--reconfigure | --no-warp | --check | --uninstall]
 
   --reconfigure  answer the questions again (language, domain, email, XHTTP, paths, panel login, Hysteria2, WARP)
+  --no-warp      do not configure Cloudflare WARP during installation
   --check        check only, no changes; exit code 0 — no errors, 1 — errors found,
                  2 — the check cannot be performed
   --uninstall    remove components of choice: 3x-ui, nginx, certificate, ufw rules, everything
@@ -236,9 +238,10 @@ EOF
         return
     fi
     cat << EOF
-Использование: sudo bash ${0##*/} [--reconfigure | --check | --uninstall]
+Использование: sudo bash ${0##*/} [--reconfigure | --no-warp | --check | --uninstall]
 
   --reconfigure  задать вопросы заново (язык, домен, email, XHTTP, пути, логин панели, Hysteria2, WARP)
+  --no-warp      не настраивать Cloudflare WARP при установке
   --check        только проверка, без изменений; код выхода 0 — ошибок нет, 1 — есть ошибки,
                  2 — проверку выполнить невозможно
   --uninstall    удаление компонентов на выбор: 3x-ui, nginx, сертификат, правила ufw, всё
@@ -250,6 +253,7 @@ parse_args() {
         case "$1" in
             --reconfigure) RECONFIGURE=1 ;;
             --check) CHECK_ONLY=1 ;;
+            --no-warp) NO_WARP=1 ;;
             --uninstall) UNINSTALL=1 ;;
             -h | --help)
                 print_usage
@@ -265,6 +269,10 @@ parse_args() {
     done
     if ((RECONFIGURE + CHECK_ONLY + UNINSTALL > 1)); then
         printf '%s\n' "$(L "Параметры --reconfigure, --check и --uninstall несовместимы." "Options --reconfigure, --check and --uninstall cannot be combined.")" >&2
+        exit 2
+    fi
+    if ((NO_WARP == 1 && CHECK_ONLY + UNINSTALL > 0)); then
+        printf '%s\n' "$(L "Параметр --no-warp используется только при установке." "--no-warp can only be used during installation.")" >&2
         exit 2
     fi
 }
@@ -2351,6 +2359,13 @@ resolve_hy2() {
 resolve_warp() {
     local previous
     previous=$(conf_get WARP)
+    if [[ "$NO_WARP" -eq 1 ]]; then
+        conf_set WARP no
+        if [[ "$previous" == yes ]] && xui_has_config; then
+            printf '%s\n' "$(L "  Существующие исходящий warp и правило маршрутизации остаются в базе 3x-ui." "  The existing warp outbound and routing rule stay in the 3x-ui database.")"
+        fi
+        return 0
+    fi
     [[ -n "$previous" && "$RECONFIGURE" -eq 0 ]] && return 0
     if recommended || { [[ "$RECONFIGURE" -eq 0 ]] && xui_has_config; }; then
         conf_set WARP no
