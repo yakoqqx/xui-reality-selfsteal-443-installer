@@ -37,6 +37,14 @@ Answer the questions again:
 sudo bash install.sh --reconfigure
 ```
 
+Skip Cloudflare WARP setup during installation:
+
+```bash
+sudo bash install.sh --no-warp
+```
+
+The flag does not remove WARP outbounds or routing rules from an existing 3x-ui database.
+
 Check the server without changing anything:
 
 ```bash
@@ -112,7 +120,7 @@ Questions in order:
 3. 3x-ui version, if a newer one than the tested version is out.
 4. VLESS XHTTP and its internal port.
 5. Hysteria2.
-6. Exit to the internet through Cloudflare WARP.
+6. Exit to the internet through Cloudflare WARP (this question is skipped with `--no-warp`).
 7. Secret paths for XHTTP, the subscription and the panel.
 8. Panel username and password.
 9. First client's name.
