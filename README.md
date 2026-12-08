@@ -37,6 +37,14 @@ sudo bash install.sh
 sudo bash install.sh --reconfigure
 ```
 
+Пропустить настройку Cloudflare WARP при установке:
+
+```bash
+sudo bash install.sh --no-warp
+```
+
+Флаг не удаляет исходящий WARP и правила из уже существующей базы 3x-ui.
+
 Проверить сервер, ничего не меняя:
 
 ```bash
@@ -112,7 +120,7 @@ sudo bash install.sh --uninstall
 3. Версия 3x-ui, если вышла новее проверенной.
 4. VLESS XHTTP и его внутренний порт.
 5. Hysteria2.
-6. Выход в интернет через Cloudflare WARP.
+6. Выход в интернет через Cloudflare WARP (этот вопрос пропускается с `--no-warp`).
 7. Секретные пути XHTTP, подписки и панели.
 8. Логин и пароль панели.
 9. Имя первого клиента.
