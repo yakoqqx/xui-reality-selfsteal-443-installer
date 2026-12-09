@@ -158,7 +158,7 @@ At the end of installation and with `--check`, the script verifies that:
 - The site, panel and subscription open through 443, and the subscription contains all protocols.
 - nginx intercepts the 3x-ui ad request.
 - On 80/tcp, requests by IP or with a foreign Host are closed without a response, the domain gets a 301 to https, `/.well-known/acme-challenge/` is served.
-- acme.sh works through webroot, `cert-renew.sh` is in root's cron.
+- acme.sh works through webroot and keeps the ec-256 key on renewal, `cert-renew.sh` is in root's cron.
 - The Xray log has no warning about Reality not being on 443.
 - With the WARP exit, the `warp` outbound and the exit rule are in place.
 - ufw rules.

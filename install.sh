@@ -9,6 +9,8 @@ SCRIPT_NAME="xui-reality-selfsteal-443-installer"
 CONF_FILE="${CONF_FILE:-/root/.${SCRIPT_NAME}.conf}"
 LOG_FILE="${LOG_FILE:-/root/${SCRIPT_NAME}.log}"
 
+export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
+
 XUI_BIN="/usr/local/x-ui/x-ui"
 XUI_DB="/etc/x-ui/x-ui.db"
 XUI_INSTALL_RESULT="/etc/x-ui/install-result.env"
@@ -72,6 +74,7 @@ XUI_INSTALLED_NOW=0
 TWO_FA_RESET=0
 DB_BACKUP=""
 NGINX_BACKUP=""
+ACME_OUTPUT=""
 PY_HELPER=""
 FINAL_OK=1
 STALE_PORTS=""
@@ -407,7 +410,6 @@ ensure_packages() {
     done
     ((${#missing[@]} == 0)) && return 0
     log "$(L "Установка пакетов: ${missing[*]}." "Installing packages: ${missing[*]}.")"
-    export DEBIAN_FRONTEND=noninteractive
     if ! apt-get update -qq >> "$LOG_FILE" 2>&1 || ! apt-get install -y -qq "${missing[@]}" >> "$LOG_FILE" 2>&1; then
         die "$(L "Не удалось установить пакеты: ${missing[*]}." "Failed to install packages: ${missing[*]}.")"
     fi
@@ -2584,6 +2586,22 @@ acme_set_webroot() {
     log "$(L "acme.sh: Le_Webroot='${ACME_WEBROOT}' в ${conf}, копия: ${backup}" "acme.sh: Le_Webroot='${ACME_WEBROOT}' in ${conf}, backup: ${backup}")"
 }
 
+acme_keylength_kept() {
+    grep -qxF "Le_KeepKeylength='1'" "$(acme_domain_conf)" 2> /dev/null
+}
+
+acme_keep_keylength() {
+    local conf
+    conf=$(acme_domain_conf)
+    acme_keylength_kept && return 0
+    sed -i '/^Le_KeepKeylength=/d' "$conf" && echo "Le_KeepKeylength='1'" >> "$conf"
+    if ! acme_keylength_kept; then
+        log "$(L "Не удалось записать Le_KeepKeylength='1' в ${conf}" "Failed to write Le_KeepKeylength='1' to ${conf}")"
+        return 1
+    fi
+    log "$(L "acme.sh: Le_KeepKeylength='1' в ${conf}, при продлении ключ остаётся ec-256" "acme.sh: Le_KeepKeylength='1' in ${conf}, renewals keep the ec-256 key")"
+}
+
 render_cert_renew() {
     cat << EOF
 #!/usr/bin/env bash
@@ -2627,6 +2645,10 @@ check_cert() {
         mismatch "$(L "acme.sh не в режиме webroot: нет строки Le_Webroot='${ACME_WEBROOT}' в $(acme_domain_conf)" "acme.sh is not in webroot mode: no Le_Webroot='${ACME_WEBROOT}' line in $(acme_domain_conf)")"
         rc=1
     }
+    acme_keylength_kept || {
+        mismatch "$(L "нет строки Le_KeepKeylength='1' в $(acme_domain_conf): новый acme.sh продлит сертификат с ключом ec-384" "no Le_KeepKeylength='1' line in $(acme_domain_conf): a newer acme.sh renews the certificate with an ec-384 key")"
+        rc=1
+    }
     render_cert_renew | cmp -s - "$CERT_RENEW" || {
         template_differs "$(L "скрипт продления" "renewal script")" "$CERT_RENEW"
         rc=1
@@ -2651,6 +2673,17 @@ acme_install_cert() {
         --reloadcmd "systemctl reload nginx 2>/dev/null || true" >> "$LOG_FILE" 2>&1
 }
 
+acme_run() {
+    local out rc
+    out=$(mktemp)
+    "$ACME" "$@" > "$out" 2>&1
+    rc=$?
+    cat "$out" >> "$LOG_FILE"
+    ACME_OUTPUT=$(sed -e 's/\x1b\[[0-9;]*m//g' -e 's/^\[[^]]*\] //' "$out" | grep -v '^[[:space:]]*$' | tail -n 8)
+    rm -f "$out"
+    return "$rc"
+}
+
 issue_cert() {
     local domain dir rc attempt
     domain=$(conf_get DOMAIN)
@@ -2664,27 +2697,28 @@ issue_cert() {
         }
     fi
     "$ACME" --set-default-ca --server letsencrypt >> "$LOG_FILE" 2>&1 || true
-    for attempt in 1 2; do
-        log "$(L "Выпуск сертификата для ${domain} (HTTP-01, webroot ${ACME_WEBROOT})" "Issuing a certificate for ${domain} (HTTP-01, webroot ${ACME_WEBROOT})")"
-        "$ACME" --issue -d "$domain" --keylength ec-256 -w "$ACME_WEBROOT" >> "$LOG_FILE" 2>&1
-        rc=$?
-        [[ "$rc" -eq 0 || "$rc" -eq 2 ]] && break
-        if [[ "$attempt" -eq 1 ]]; then
-            log "$(L "acme.sh завершился с кодом ${rc}, повторная попытка через 10 с" "acme.sh exited with code ${rc}, retrying in 10 s")"
-            sleep 10
+    if [[ -f "$(acme_domain_conf)" ]] && acme_install_cert "$domain" "$dir" && cert_valid "$domain" "$dir"; then
+        log "$(L "Сертификат для ${domain} взят из acme.sh" "The certificate for ${domain} is taken from acme.sh")"
+    else
+        for attempt in 1 2; do
+            log "$(L "Выпуск сертификата для ${domain} (HTTP-01, webroot ${ACME_WEBROOT})" "Issuing a certificate for ${domain} (HTTP-01, webroot ${ACME_WEBROOT})")"
+            acme_run --issue -d "$domain" --keylength ec-256 --force -w "$ACME_WEBROOT"
+            rc=$?
+            [[ "$rc" -eq 0 ]] && break
+            if [[ "$attempt" -eq 1 ]]; then
+                log "$(L "acme.sh завершился с кодом ${rc}, повторная попытка через 10 с" "acme.sh exited with code ${rc}, retrying in 10 s")"
+                sleep 10
+            fi
+        done
+        if [[ "$rc" -ne 0 ]]; then
+            log "$(L "acme.sh не выпустил сертификат, код ${rc}. Последние строки acme.sh:" "acme.sh did not issue the certificate, code ${rc}. Last lines from acme.sh:")"
+            log_lines "  " <<< "$ACME_OUTPUT"
+            log "$(L "Если это ошибка проверки домена, проверьте, что A-запись ${domain} указывает на этот сервер и ${HTTP_PORT}/tcp открыт снаружи. Полный вывод: ${LOG_FILE}" "If this is a domain validation error, check that the A record of ${domain} points to this server and ${HTTP_PORT}/tcp is open from the outside. Full output: ${LOG_FILE}")"
+            return 1
         fi
-    done
-    if [[ "$rc" -ne 0 && "$rc" -ne 2 ]]; then
-        log "$(L "acme.sh не выпустил сертификат, код ${rc}. Возможные причины: A-запись домена указывает не на этот сервер, ${HTTP_PORT}/tcp закрыт снаружи" "acme.sh did not issue the certificate, code ${rc}. Possible causes: the domain's A record does not point to this server, ${HTTP_PORT}/tcp is closed from the outside")"
-        return 1
-    fi
-    acme_webroot_set || acme_set_webroot || return 1
-    acme_install_cert "$domain" "$dir"
-    if ! cert_valid "$domain" "$dir" && [[ "$rc" -eq 2 ]]; then
-        log "$(L "Сертификат acme.sh не подходит, перевыпуск" "The acme.sh certificate is not suitable, reissuing")"
-        "$ACME" --renew -d "$domain" --ecc --force >> "$LOG_FILE" 2>&1
         acme_install_cert "$domain" "$dir"
     fi
+    acme_webroot_set || acme_set_webroot || return 1
     chmod 600 "${dir}/privkey.pem" 2> /dev/null
     cert_valid "$domain" "$dir" || {
         log "$(L "Сертификат не установлен в ${dir}" "The certificate is not installed in ${dir}")"
@@ -2697,6 +2731,7 @@ apply_cert() {
         issue_cert || return 1
     fi
     acme_webroot_set || acme_set_webroot || return 1
+    acme_keep_keylength || return 1
     render_cert_renew > "$CERT_RENEW"
     chmod 700 "$CERT_RENEW"
     [[ -x "$ACME" ]] && "$ACME" --uninstall-cronjob >> "$LOG_FILE" 2>&1
@@ -3151,7 +3186,6 @@ EOF
 install_nginx() {
     command -v nginx > /dev/null 2>&1 && return 0
     log "$(L "Установка nginx" "Installing nginx")"
-    export DEBIAN_FRONTEND=noninteractive
     if ! apt-get update -qq >> "$LOG_FILE" 2>&1 || ! apt-get install -y -qq nginx >> "$LOG_FILE" 2>&1; then
         log "$(L "Не удалось установить nginx" "Failed to install nginx")"
         return 1
@@ -4036,6 +4070,11 @@ final_http_checks() {
     else
         report_fail "$(L "acme.sh: нет Le_Webroot='${ACME_WEBROOT}' в $(acme_domain_conf)" "acme.sh: no Le_Webroot='${ACME_WEBROOT}' in $(acme_domain_conf)")"
     fi
+    if acme_keylength_kept; then
+        report_ok "acme.sh: Le_KeepKeylength='1' (ec-256)"
+    else
+        report_fail "$(L "acme.sh: нет Le_KeepKeylength='1' в $(acme_domain_conf)" "acme.sh: no Le_KeepKeylength='1' in $(acme_domain_conf)")"
+    fi
     if [[ -s "$CERT_RENEW" ]] && ! grep -qE 'standalone|ufw' "$CERT_RENEW"; then
         report_ok "$(L "${CERT_RENEW}: без standalone и ufw" "${CERT_RENEW}: without standalone and ufw")"
     else
@@ -4310,7 +4349,7 @@ uninstall_ufw() {
 
 uninstall_packages() {
     local packages=("$@")
-    if ! DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq "${packages[@]}" >> "$LOG_FILE" 2>&1; then
+    if ! apt-get purge -y -qq "${packages[@]}" >> "$LOG_FILE" 2>&1; then
         die "$(L "apt-get purge завершился с ошибкой" "apt-get purge failed")"
     fi
     log "$(L "удалены пакеты: ${packages[*]}" "removed packages: ${packages[*]}")"
