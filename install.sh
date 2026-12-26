@@ -15,16 +15,20 @@ XUI_BIN="/usr/local/x-ui/x-ui"
 XUI_DB="/etc/x-ui/x-ui.db"
 XUI_INSTALL_RESULT="/etc/x-ui/install-result.env"
 XRAY_CONFIG="/usr/local/x-ui/bin/config.json"
-XUI_SUPPORTED_VERSION="v3.11.0"
+XUI_SUPPORTED_VERSION="v3.13.0"
 declare -A XUI_SHA256=(
-    [install.sh]="9684bae4f769b2127fcceceb4f200045657381311867529e6ba76c6b58e2825d"
-    [x-ui.sh]="26c229d5fb3b184e81581b4b223b801582ca7cf5908aaedeb8d1c7c70ad4cc25"
-    [x-ui-amd64]="fb7b3776334fce69299f90168c8c31377b69f89c7787088e6dbf561d07b3d345"
-    [xray-amd64]="a27e3f95ab6ce270956d0cecd32eda4686a811afc71c64a6a734a3dede14883e"
-    [x-ui-arm64]="053f4c0da86d6b6aff41af2aa7b579a62ebc3105ef5eac77fee5b79ab9a2a8a4"
-    [xray-arm64]="dc3324f437132d70d29ddadea19b202949c2d1230b5d90dac469b03f68829c8b"
+    [install.sh]="e49438bffd86e2dce46ea61cb612e622fb9e109cdcfc46661b20f76d9eff4238"
+    [update.sh]="1d03a548fdcf66fa3a16f96330da75e682f3633034a3f9f449671bcc3cf0fbde"
+    [x-ui.sh]="51863155fa9577ddca24d4b7375248153e4c3547dc20e97c4e3eb8e8751428b7"
+    [x-ui-amd64]="5d81b975d73602d49abc7d30eea8e8b89ea35f975d9ff97472af0c378712acfc"
+    [xray-amd64]="1c5640ac2686869b34620ced0677c46482279bd371fb290dc4bade4a5fec7fcd"
+    [x-ui-arm64]="c35c63a90cd69d037ed9ca17ada9c1db4f04590ec78638fe35c2ed0314598fd5"
+    [xray-arm64]="8c93d7893cbd54510232fa30c3e0a53282b1b531bc949f077976f86ee473bd42"
 )
 XUI_REPO="MHSanaei/3x-ui"
+GEO_REPO="runetfreedom/russia-v2ray-rules-dat"
+GEO_DIR="/usr/local/x-ui/bin"
+GEO_FILES=(geoip_RU.dat geosite_RU.dat)
 SPONSORS_EMPTY='{"success":true,"msg":"","obj":{"sponsors":[]}}'
 ACME="/root/.acme.sh/acme.sh"
 CERT_RENEW="/usr/local/sbin/cert-renew.sh"
@@ -60,7 +64,7 @@ NAME_RE='^[A-Za-z0-9_-]+$'
 USERNAME_RE='^[A-Za-z0-9_.-]{3,32}$'
 
 CONF_KEYS=(LANGUAGE INSTALL_MODE DOMAIN CERT_FOLDER ACME_EMAIL XHTTP XHTTP_PORT XHTTP_PATH SUB_PATH PANEL_PATH XUI_USERNAME XUI_PASSWORD XUI_PASSWORD_HASH
-    XUI_CREDENTIALS_PENDING XUI_VERIFY_PENDING HY2 WARP CLIENT_NAME)
+    XUI_CREDENTIALS_PENDING XUI_VERIFY_PENDING XUI_FRESH_PENDING HY2 WARP CLIENT_NAME)
 declare -A CONF=()
 
 RECONFIGURE=0
@@ -70,7 +74,7 @@ CHECK_ONLY=0
 FAIL_COUNT=0
 IMPORT_DB=""
 IMPORTED_NOW=0
-XUI_INSTALLED_NOW=0
+XUI_UPDATE=0
 TWO_FA_RESET=0
 DB_BACKUP=""
 NGINX_BACKUP=""
@@ -232,8 +236,8 @@ print_usage() {
 Usage: sudo bash ${0##*/} [--reconfigure | --check | --uninstall]
 
   --reconfigure  answer the questions again (language, domain, email, XHTTP, paths, panel login, Hysteria2, WARP)
-  --check        check only, no changes; exit code 0 — no errors, 1 — errors found,
-                 2 — the check cannot be performed
+  --check        check only, no changes; exit code 0: no errors, 1: errors found,
+                 2: the check cannot be performed
   --uninstall    remove components of choice: 3x-ui, nginx, certificate, ufw rules, everything
 EOF
         return
@@ -242,8 +246,8 @@ EOF
 Использование: sudo bash ${0##*/} [--reconfigure | --check | --uninstall]
 
   --reconfigure  задать вопросы заново (язык, домен, email, XHTTP, пути, логин панели, Hysteria2, WARP)
-  --check        только проверка, без изменений; код выхода 0 — ошибок нет, 1 — есть ошибки,
-                 2 — проверку выполнить невозможно
+  --check        только проверка, без изменений; код выхода 0: ошибок нет, 1: есть ошибки,
+                 2: проверку выполнить невозможно
   --uninstall    удаление компонентов на выбор: 3x-ui, nginx, сертификат, правила ufw, всё
 EOF
 }
@@ -281,7 +285,7 @@ ask() {
     while true; do
         if [[ -n "$_ask_def" ]]; then
             prompted
-            read -r -p "${_ask_prompt} (Enter — ${_ask_def}): " _ask_value || die "$(L "Ввод прерван." "Input interrupted.")"
+            read -r -p "${_ask_prompt} (Enter: ${_ask_def}): " _ask_value || die "$(L "Ввод прерван." "Input interrupted.")"
         else
             prompted
             read -r -p "${_ask_prompt}: " _ask_value || die "$(L "Ввод прерван." "Input interrupted.")"
@@ -328,7 +332,7 @@ ask_password() {
     local _pw_first _pw_second
     while true; do
         prompted
-        read -rs -p "$(L "$2 (Enter — случайный): " "$2 (Enter — random): ")" _pw_first || die "$(L "Ввод прерван." "Input interrupted.")"
+        read -rs -p "$(L "$2 (Enter: случайный): " "$2 (Enter: random): ")" _pw_first || die "$(L "Ввод прерван." "Input interrupted.")"
         echo
         if [[ -z "$_pw_first" ]]; then
             _pw_out="$(random_string 'A-Za-z0-9' 16)"
@@ -428,6 +432,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -621,6 +626,24 @@ def cmd_own_count(db):
     conn.close()
 
 
+def client_works(client):
+    expiry = as_int(client.get("expiryTime"))
+    return enabled(client.get("enable")) and (expiry <= 0 or expiry > time.time() * 1000)
+
+
+def subscriptions(selected):
+    subs = {}
+    for kind in KINDS:
+        clients = [c for ib in selected[kind] for c in clients_of(ib) if c.get("subId")]
+        if not clients:
+            continue
+        known = [c for c in clients if c["subId"] in subs]
+        client = next((c for c in known + clients if client_works(c)), clients[0])
+        sub = subs.setdefault(client["subId"], {"sub_id": client["subId"], "email": client["email"], "kinds": []})
+        sub["kinds"].append(kind)
+    return list(subs.values())
+
+
 def cmd_discover(db):
     conn, cur = open_db(db)
     inbounds = read_inbounds(cur)
@@ -629,14 +652,7 @@ def cmd_discover(db):
     xhttp = own_active(inbounds, "xhttp")
     hy2 = own_active(inbounds, "hy2")
     reality = own_active(inbounds, "reality")
-    sub_id = ""
-    for ib in reality + xhttp + hy2:
-        for client in clients_of(ib):
-            if client.get("subId"):
-                sub_id = client["subId"]
-                break
-        if sub_id:
-            break
+    subs = subscriptions({"reality": reality, "xhttp": xhttp, "hy2": hy2})
     emit({
         "xhttp_path": (xhttp[0]["stream"].get("xhttpSettings") or {}).get("path", "") if len(xhttp) == 1 else "",
         "sub_path": values.get("subPath", ""),
@@ -644,7 +660,8 @@ def cmd_discover(db):
         "hy2_port": hy2[0]["port"] if len(hy2) == 1 else "",
         "xhttp_port": xhttp[0]["port"] if len(xhttp) == 1 else "",
         "has_clients": any(clients_of(ib) for ib in own_active(inbounds)),
-        "sub_id": sub_id,
+        "sub_id": subs[0]["sub_id"] if subs else "",
+        "subs": subs,
         "ports": sorted({f"{ib['port']}/{ib['transport']}" for ib in inbounds if ib["own"] and ib["port"]}),
     })
 
@@ -675,6 +692,15 @@ def cmd_validate_db(path):
         print("ok")
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def cmd_db_copy(src, dst):
+    os.close(os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    source, copy = sqlite3.connect(src, timeout=15), sqlite3.connect(dst)
+    source.backup(copy)
+    copy.execute("PRAGMA journal_mode=DELETE")
+    copy.close()
+    source.close()
 
 
 def cmd_import_prepare(db, xray_bin, domain, target):
@@ -1024,9 +1050,9 @@ def cmd_inbounds(mode, db, domain, cert_folder, xhttp_path, hy2_port, target, xh
         plans.append(("main", ib, stream, fields, notes))
     for kind, ib in selected.items():
         if tag_suffixed(ib["tag"]):
-            report["warnings"].append(L(f"{KIND_NAMES[kind]} ({describe(ib)}): тег с суффиксом — если сервер станет "
+            report["warnings"].append(L(f"{KIND_NAMES[kind]} ({describe(ib)}): тег с суффиксом. Если сервер станет "
                                         "узлом мастер-панели 3x-ui, синхронизация не найдёт этот инбаунд",
-                                        f"{KIND_NAMES[kind]} ({describe(ib)}): suffixed tag — if the server becomes "
+                                        f"{KIND_NAMES[kind]} ({describe(ib)}): suffixed tag. If the server becomes "
                                         "a node of a 3x-ui master panel, sync will not find this inbound"))
     chosen = {ib["id"] for ib in selected.values()}
     for ib in own_active(inbounds):
@@ -1714,6 +1740,7 @@ COMMANDS = {
     "discover": cmd_discover,
     "validate-db": cmd_validate_db,
     "import-prepare": cmd_import_prepare,
+    "db-copy": cmd_db_copy,
     "inbounds": cmd_inbounds,
     "reality-xver": cmd_reality_xver,
     "hosts": cmd_hosts,
@@ -1924,6 +1951,24 @@ xui_sum_mismatches() {
     done
 }
 
+xui_version() {
+    printf 'v%s' "$("$XUI_BIN" -v 2> /dev/null)"
+}
+
+xui_outdated() {
+    local version
+    version=$(xui_version)
+    [[ "$version" =~ ^v[0-9]+(\.[0-9]+)*$ && "$version" != "$XUI_SUPPORTED_VERSION" ]] || return 1
+    version_ge "${XUI_SUPPORTED_VERSION#v}" "${version#v}"
+}
+
+geo_missing() {
+    local name
+    for name in "${GEO_FILES[@]}"; do
+        [[ -s "${GEO_DIR}/${name}" ]] || printf '%s\n' "$name"
+    done
+}
+
 xui_has_config() {
     [[ -s "$XUI_DB" && "$(py own-count "$XUI_DB" 2> /dev/null)" =~ ^[1-9] ]]
 }
@@ -1964,10 +2009,18 @@ xui_restart() {
     xui_start
 }
 
+copy_db() {
+    local dst="$1"
+    py db-copy "$XUI_DB" "$dst" 2>> "$LOG_FILE" && [[ -s "$dst" ]] && return 0
+    rm -f "$dst"
+    cp -p "$XUI_DB" "$dst" || return 1
+    [[ ! -f "${XUI_DB}-wal" ]] || cp -p "${XUI_DB}-wal" "${dst}-wal"
+}
+
 backup_db_once() {
     [[ -n "$DB_BACKUP" || ! -s "$XUI_DB" ]] && return 0
     DB_BACKUP="${XUI_DB}.bak-$(date +%F-%H%M%S)"
-    cp "$XUI_DB" "$DB_BACKUP" || die "$(L "Не удалось сделать резервную копию базы ${XUI_DB}" "Failed to back up the database ${XUI_DB}")"
+    copy_db "$DB_BACKUP" || die "$(L "Не удалось сделать резервную копию базы ${XUI_DB}" "Failed to back up the database ${XUI_DB}")"
     log "$(L "Резервная копия базы: ${DB_BACKUP}" "Database backup: ${DB_BACKUP}")"
 }
 
@@ -2082,7 +2135,7 @@ resolve_language() {
     echo "  2  English"
     while true; do
         prompted
-        read -r -p "Выбор / Choice (Enter — ${def}): " choice || die "$(L "Ввод прерван." "Input interrupted.")"
+        read -r -p "Выбор / Choice (Enter: ${def}): " choice || die "$(L "Ввод прерван." "Input interrupted.")"
         case "${choice:-$def}" in
             1) UI_LANG=ru ;;
             2) UI_LANG=en ;;
@@ -2105,13 +2158,13 @@ resolve_install_mode() {
     [[ -n "$(conf_get INSTALL_MODE)" || -n "$(conf_get DOMAIN)" ]] && return 0
     xui_has_config && return 0
     printf '%s\n' "$(L "Вариант установки:" "Installation type:")"
-    printf '%s\n' "$(L "  1  Стандартная — только VLESS Reality на 443, нужны домен и email," "  1  Standard — VLESS Reality on 443 only, the domain and email are needed,")"
+    printf '%s\n' "$(L "  1  Стандартная: только VLESS Reality на 443, нужны домен и email," "  1  Standard: VLESS Reality on 443 only, the domain and email are needed,")"
     printf '%s\n' "$(L "     остальные параметры заполняются автоматически" "     everything else is filled in automatically")"
-    printf '%s\n' "$(L "  2  Расширенная — дополнительно XHTTP и Hysteria2, свои пути, логин и пароль панели," "  2  Extended — XHTTP and Hysteria2 on top, custom paths, panel username and password,")"
+    printf '%s\n' "$(L "  2  Расширенная: дополнительно XHTTP и Hysteria2, свои пути, логин и пароль панели," "  2  Extended: XHTTP and Hysteria2 on top, custom paths, panel username and password,")"
     printf '%s\n' "$(L "     перенос базы x-ui.db" "     moving an x-ui.db database")"
     while true; do
         prompted
-        read -r -p "$(L "Выбор (Enter — 1): " "Choice (Enter — 1): ")" choice || die "$(L "Ввод прерван." "Input interrupted.")"
+        read -r -p "$(L "Выбор (Enter: 1): " "Choice (Enter: 1): ")" choice || die "$(L "Ввод прерван." "Input interrupted.")"
         case "${choice:-1}" in
             1)
                 conf_set INSTALL_MODE recommended
@@ -2145,9 +2198,9 @@ resolve_import() {
     fi
     while true; do
         if xui_has_config; then
-            ask_optional path "$(L "Путь к x-ui.db для переноса (Enter — оставить текущую базу)" "Path to x-ui.db to move (Enter — keep the current database)")"
+            ask_optional path "$(L "Путь к x-ui.db для переноса (Enter: оставить текущую базу)" "Path to x-ui.db to move (Enter: keep the current database)")"
         else
-            ask_optional path "$(L "Путь к x-ui.db для переноса с другого сервера (Enter — установка с нуля)" "Path to x-ui.db from another server (Enter — fresh install)")"
+            ask_optional path "$(L "Путь к x-ui.db для переноса с другого сервера (Enter: установка с нуля)" "Path to x-ui.db from another server (Enter: fresh install)")"
         fi
         [[ -z "$path" ]] && return 0
         if [[ ! -f "$path" ]]; then
@@ -2185,10 +2238,10 @@ resolve_path() {
     fi
     while true; do
         if [[ -n "$current" ]]; then
-            ask_optional value "$(L "${prompt} (Enter — оставить текущий)" "${prompt} (Enter — keep the current one)")"
+            ask_optional value "$(L "${prompt} (Enter: оставить текущий)" "${prompt} (Enter: keep the current one)")"
             value="${value:-$current}"
         else
-            ask_optional value "$(L "${prompt} (Enter — случайная строка)" "${prompt} (Enter — random string)")"
+            ask_optional value "$(L "${prompt} (Enter: случайная строка)" "${prompt} (Enter: random string)")"
             value="${value:-$(random_string 'a-z0-9' 14)}"
         fi
         if [[ ! "$value" =~ $PATH_RE ]]; then
@@ -2236,7 +2289,7 @@ resolve_xhttp() {
 xhttp_port_invalid() {
     local port="$1" p
     if [[ ! "$port" =~ ^[0-9]{1,5}$ ]] || ((10#$port < 1024 || 10#$port > 65535)); then
-        printf '%s\n' "$(L "допустимо 1024–65535" "allowed 1024–65535")"
+        printf '%s\n' "$(L "допустимо от 1024 до 65535" "allowed from 1024 to 65535")"
         return 0
     fi
     port=$((10#$port))
@@ -2267,7 +2320,7 @@ resolve_xhttp_port() {
         return 0
     fi
     while true; do
-        ask_optional value "$(L "Внутренний порт XHTTP (Enter — $(xhttp_port), допустимо 1024–65535)" "Internal XHTTP port (Enter — $(xhttp_port), allowed 1024–65535)")"
+        ask_optional value "$(L "Внутренний порт XHTTP (Enter: $(xhttp_port), допустимо от 1024 до 65535)" "Internal XHTTP port (Enter: $(xhttp_port), allowed from 1024 to 65535)")"
         value="${value:-$(xhttp_port)}"
         if reason=$(xhttp_port_invalid "$value"); then
             printf '%s\n' "$(L "  Не подходит: ${reason}." "  Not suitable: ${reason}.")"
@@ -2321,9 +2374,9 @@ resolve_credentials() {
         conf_set XUI_CREDENTIALS_PENDING yes
         return 0
     fi
-    ask_optional username "$(L "Логин панели (Enter — случайный)" "Panel username (Enter — random)")"
+    ask_optional username "$(L "Логин панели (Enter: случайный)" "Panel username (Enter: random)")"
     [[ -z "$username" ]] && username="admin$(random_string 'a-z0-9' 6)"
-    [[ "$username" =~ $USERNAME_RE ]] || die "$(L "Логин: 3–32 символа (буквы, цифры, точка, дефис, подчёркивание)." "Username: 3–32 characters (letters, digits, dot, hyphen, underscore).")"
+    [[ "$username" =~ $USERNAME_RE ]] || die "$(L "Логин: от 3 до 32 символов (буквы, цифры, точка, дефис, подчёркивание)." "Username: 3 to 32 characters (letters, digits, dot, hyphen, underscore).")"
     ask_password password "$(L "Пароль панели" "Panel password")"
     conf_set XUI_USERNAME "$username"
     conf_set XUI_PASSWORD "$password"
@@ -2590,6 +2643,15 @@ acme_keylength_kept() {
     grep -qxF "Le_KeepKeylength='1'" "$(acme_domain_conf)" 2> /dev/null
 }
 
+acme_other_keylength_lost() {
+    local conf
+    for conf in /root/.acme.sh/*_ecc/*.conf; do
+        [[ -f "$conf" && "$conf" != "$(acme_domain_conf)" && "$conf" != *.csr.conf ]] || continue
+        grep -qxF "Le_Keylength='ec-256'" "$conf" || continue
+        grep -qxF "Le_KeepKeylength='1'" "$conf" || printf '%s\n' "$conf"
+    done
+}
+
 acme_keep_keylength() {
     local conf
     conf=$(acme_domain_conf)
@@ -2636,7 +2698,7 @@ acme_cron_present() {
 }
 
 check_cert() {
-    local rc=0
+    local rc=0 conf
     if ! cert_valid "$(conf_get DOMAIN)" "$(cert_dir)"; then
         mismatch "$(L "сертификат $(cert_dir)/fullchain.pem для $(conf_get DOMAIN) отсутствует, истекает в течение 30 дней или не совпадает с ключом" "certificate $(cert_dir)/fullchain.pem for $(conf_get DOMAIN) is missing, expires within 30 days or does not match the key")"
         rc=1
@@ -2649,6 +2711,11 @@ check_cert() {
         mismatch "$(L "нет строки Le_KeepKeylength='1' в $(acme_domain_conf): новый acme.sh продлит сертификат с ключом ec-384" "no Le_KeepKeylength='1' line in $(acme_domain_conf): a newer acme.sh renews the certificate with an ec-384 key")"
         rc=1
     }
+    if [[ "$CHECK_ONLY" -eq 1 ]]; then
+        while IFS= read -r conf; do
+            report_warn "$(L "другой домен в acme.sh: нет строки Le_KeepKeylength='1' в ${conf}, новый acme.sh продлит сертификат с ключом ec-384" "another domain in acme.sh: no Le_KeepKeylength='1' line in ${conf}, a newer acme.sh renews the certificate with an ec-384 key")"
+        done < <(acme_other_keylength_lost)
+    fi
     render_cert_renew | cmp -s - "$CERT_RENEW" || {
         template_differs "$(L "скрипт продления" "renewal script")" "$CERT_RENEW"
         rc=1
@@ -2754,9 +2821,14 @@ check_xui() {
         mismatch "$(L "3x-ui не установлен" "3x-ui is not installed")"
         return 1
     fi
-    version="v$("$XUI_BIN" -v 2> /dev/null)"
+    version=$(xui_version)
     log "3x-ui ${version}"
-    if [[ "$version" != "$XUI_SUPPORTED_VERSION" ]]; then
+    if [[ "$XUI_UPDATE" -eq 1 ]]; then
+        mismatch "$(L "ожидается обновление до ${XUI_SUPPORTED_VERSION}" "an update to ${XUI_SUPPORTED_VERSION} is pending")"
+        rc=1
+    elif [[ "$CHECK_ONLY" -eq 1 ]] && xui_outdated; then
+        report_warn "$(L "со скриптом проверена 3x-ui ${XUI_SUPPORTED_VERSION}, запуск без --check предложит обновление" "the script is tested with 3x-ui ${XUI_SUPPORTED_VERSION}, a run without --check offers an update")"
+    elif [[ "$version" != "$XUI_SUPPORTED_VERSION" ]]; then
         warn_lines <<< "$(L "3x-ui ${version}: со скриптом проверена ${XUI_SUPPORTED_VERSION}" "3x-ui ${version}: the script is tested with ${XUI_SUPPORTED_VERSION}")"
     fi
     [[ -n "$(conf_get XUI_VERIFY_PENDING)" ]] && {
@@ -2767,6 +2839,10 @@ check_xui() {
         while IFS= read -r file; do
             [[ -n "$file" ]] && report_warn "$(L "SHA-256 ${file} отличается от суммы 3x-ui ${version} из скрипта" "SHA-256 of ${file} differs from the 3x-ui ${version} sum in the script")"
         done < <(xui_sum_mismatches)
+    fi
+    if [[ -n "$(geo_missing)" ]]; then
+        mismatch "$(L "в ${GEO_DIR} нет geo-файлов: $(geo_missing | paste -sd ' ')" "geo files missing in ${GEO_DIR}: $(geo_missing | paste -sd ' ')")"
+        rc=1
     fi
     [[ -n "$IMPORT_DB" ]] && {
         mismatch "$(L "ожидается перенос базы ${IMPORT_DB}" "database move ${IMPORT_DB} is pending")"
@@ -2788,10 +2864,26 @@ xui_latest_version() {
         | python3 -c 'import json, sys; print(json.load(sys.stdin).get("tag_name", ""))' 2> /dev/null
 }
 
+offer_xui_update() {
+    xui_outdated || return 0
+    [[ -n "$(conf_get XUI_VERIFY_PENDING)" ]] && conf_unset XUI_VERIFY_PENDING
+    if [[ ! -t 0 ]]; then
+        log_quiet "$(L "Установлена 3x-ui $(xui_version), ввод не с терминала, обновление до ${XUI_SUPPORTED_VERSION} не предлагается." "3x-ui $(xui_version) is installed, input is not from a terminal, the update to ${XUI_SUPPORTED_VERSION} is not offered.")"
+        return 0
+    fi
+    printf '%s\n' "$(L "Установлена 3x-ui $(xui_version), со скриптом проверена ${XUI_SUPPORTED_VERSION}." "3x-ui $(xui_version) is installed, the script is tested with ${XUI_SUPPORTED_VERSION}.")"
+    printf '%s\n' "$(L "Перед обновлением делается копия базы, во время обновления клиенты отключатся. Вернуться на старую версию можно только вместе с этой копией." "The database is backed up first, clients are disconnected during the update. Going back to the old version requires that backup.")"
+    ask_yes_no "$(L "Обновить 3x-ui до ${XUI_SUPPORTED_VERSION}?" "Update 3x-ui to ${XUI_SUPPORTED_VERSION}?")" n && XUI_UPDATE=1
+    return 0
+}
+
 resolve_xui_version() {
     local latest choice
     XUI_VERSION="$XUI_SUPPORTED_VERSION"
-    [[ -x "$XUI_BIN" ]] && return 0
+    if [[ -x "$XUI_BIN" ]]; then
+        offer_xui_update
+        return 0
+    fi
     latest=$(xui_latest_version)
     if [[ ! "$latest" =~ ^v[0-9]+(\.[0-9]+)*$ ]]; then
         log_quiet "$(L "Последняя версия 3x-ui не получена из GitHub API, выбрана ${XUI_SUPPORTED_VERSION}." "The latest 3x-ui version was not received from the GitHub API, ${XUI_SUPPORTED_VERSION} selected.")"
@@ -2804,11 +2896,11 @@ resolve_xui_version() {
         return 0
     fi
     printf '%s\n' "$(L "Версия 3x-ui:" "3x-ui version:")"
-    printf '%s\n' "$(L "  1 — ${XUI_SUPPORTED_VERSION}, проверена со скриптом" "  1 — ${XUI_SUPPORTED_VERSION}, tested with the script")"
-    printf '%s\n' "$(L "  2 — ${latest}, последняя, со скриптом не проверена" "  2 — ${latest}, the latest, not tested with the script")"
+    printf '%s\n' "$(L "  1  ${XUI_SUPPORTED_VERSION}, проверена со скриптом" "  1  ${XUI_SUPPORTED_VERSION}, tested with the script")"
+    printf '%s\n' "$(L "  2  ${latest}, последняя, со скриптом не проверена" "  2  ${latest}, the latest, not tested with the script")"
     while true; do
         prompted
-        read -r -p "$(L "Выбор (Enter — 1): " "Choice (Enter — 1): ")" choice || die "$(L "Ввод прерван." "Input interrupted.")"
+        read -r -p "$(L "Выбор (Enter: 1): " "Choice (Enter: 1): ")" choice || die "$(L "Ввод прерван." "Input interrupted.")"
         case "${choice:-1}" in
             1) return 0 ;;
             2)
@@ -2820,34 +2912,102 @@ resolve_xui_version() {
     done
 }
 
+fetch_xui_script() {
+    local name="$1" version="$2" out="$3" sum
+    if ! curl -fsSL "https://raw.githubusercontent.com/${XUI_REPO}/${version}/${name}" -o "$out" 2>> "$LOG_FILE"; then
+        log "$(L "Не удалось скачать ${name} 3x-ui ${version}" "Failed to download ${name} of 3x-ui ${version}")"
+        return 1
+    fi
+    [[ "$version" == "$XUI_SUPPORTED_VERSION" ]] || return 0
+    sum=$(sha256_of "$out")
+    [[ "$sum" == "${XUI_SHA256[$name]}" ]] && return 0
+    log "$(L "SHA-256 ${name} 3x-ui ${version} не совпадает с суммой из скрипта, ${name} не запущен" "SHA-256 of ${name} of 3x-ui ${version} does not match the sum in the script, ${name} was not run")"
+    log "$(L "  получено: ${sum}" "  received: ${sum}")"
+    log "$(L "  ожидалось: ${XUI_SHA256[$name]}" "  expected: ${XUI_SHA256[$name]}")"
+    return 1
+}
+
 install_xui() {
-    local installer sum version="${XUI_VERSION:-$XUI_SUPPORTED_VERSION}"
-    log "$(L "Установка 3x-ui ${version} (1–3 минуты)" "Installing 3x-ui ${version} (1–3 minutes)")"
+    local installer version="${XUI_VERSION:-$XUI_SUPPORTED_VERSION}"
+    log "$(L "Установка 3x-ui ${version} (от 1 до 3 минут)" "Installing 3x-ui ${version} (1 to 3 minutes)")"
     installer=$(mktemp)
-    if ! curl -fsSL "https://raw.githubusercontent.com/${XUI_REPO}/${version}/install.sh" -o "$installer"; then
+    if ! fetch_xui_script install.sh "$version" "$installer"; then
         rm -f "$installer"
-        log "$(L "Не удалось скачать установщик 3x-ui ${version}" "Failed to download the 3x-ui installer ${version}")"
         return 1
     fi
     if [[ "$version" == "$XUI_SUPPORTED_VERSION" ]]; then
-        sum=$(sha256_of "$installer")
-        if [[ "$sum" != "${XUI_SHA256[install.sh]}" ]]; then
-            rm -f "$installer"
-            log "$(L "SHA-256 установщика 3x-ui ${version} не совпадает с суммой из скрипта, 3x-ui не установлен" "SHA-256 of the 3x-ui installer ${version} does not match the sum in the script, 3x-ui is not installed")"
-            log "$(L "  получено: ${sum}" "  received: ${sum}")"
-            log "$(L "  ожидалось: ${XUI_SHA256[install.sh]}" "  expected: ${XUI_SHA256[install.sh]}")"
-            return 1
-        fi
         conf_set XUI_VERIFY_PENDING "$version"
     else
         log_quiet "$(L "Суммы SHA-256 для 3x-ui ${version} в скрипт не зашиты, архив сверяется с файлом .sha256 релиза." "SHA-256 sums for 3x-ui ${version} are not built into the script, the archive is verified against the release .sha256 file.")"
     fi
-    bash "$installer" "$version" < /dev/null >> "$LOG_FILE" 2>&1
+    setsid --wait bash "$installer" "$version" < /dev/null >> "$LOG_FILE" 2>&1
     rm -f "$installer"
     [[ -x "$XUI_BIN" ]] || {
         log "$(L "Установка 3x-ui завершилась с ошибкой" "3x-ui installation failed")"
         return 1
     }
+}
+
+update_xui() {
+    local updater out old rc
+    old=$(xui_version)
+    log "$(L "Обновление 3x-ui ${old} → ${XUI_SUPPORTED_VERSION} (от 1 до 3 минут)" "Updating 3x-ui ${old} → ${XUI_SUPPORTED_VERSION} (1 to 3 minutes)")"
+    updater=$(mktemp)
+    if ! fetch_xui_script update.sh "$XUI_SUPPORTED_VERSION" "$updater"; then
+        rm -f "$updater"
+        return 1
+    fi
+    xui_stop
+    backup_db_once
+    systemctl start x-ui > /dev/null 2>&1
+    conf_set XUI_VERIFY_PENDING "$XUI_SUPPORTED_VERSION"
+    out=$(mktemp)
+    XUI_UPDATE_TAG="$XUI_SUPPORTED_VERSION" setsid --wait bash "$updater" < /dev/null > "$out" 2>&1
+    rc=$?
+    cat "$out" >> "$LOG_FILE"
+    if [[ "$rc" -ne 0 || "$(xui_version)" != "$XUI_SUPPORTED_VERSION" ]]; then
+        log "$(L "Обновление 3x-ui не завершено: код update.sh ${rc}, версия 3x-ui $(xui_version), служба x-ui $(systemctl is-active x-ui)" "The 3x-ui update did not finish: update.sh code ${rc}, 3x-ui version $(xui_version), x-ui service $(systemctl is-active x-ui)")"
+        sed 's/\x1b\[[0-9;]*m//g' "$out" | grep -F 'ERROR' | log_lines "  "
+        rm -f "$updater" "$out"
+        [[ "$(xui_version)" == "$XUI_SUPPORTED_VERSION" ]] || conf_unset XUI_VERIFY_PENDING
+        return 1
+    fi
+    rm -f "$updater" "$out"
+    XUI_UPDATE=0
+}
+
+install_geo() {
+    local name asset base url tag part sum
+    log "$(L "Скачивание $(geo_missing | paste -sd ' ') из ${GEO_REPO}" "Downloading $(geo_missing | paste -sd ' ') from ${GEO_REPO}")"
+    base="https://github.com/${GEO_REPO}/releases"
+    url=$(curl -sS --retry 3 --max-time 30 -o /dev/null -w '%{redirect_url}' "${base}/latest/download/geoip.dat" 2>> "$LOG_FILE")
+    tag="${url##*/releases/download/}"
+    tag="${tag%%/*}"
+    if [[ ! "$tag" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        log "$(L "Не удалось определить последний релиз ${GEO_REPO}" "Failed to determine the latest ${GEO_REPO} release")"
+        return 1
+    fi
+    rm -f "${GEO_DIR}"/.geo.*
+    while IFS= read -r name; do
+        asset="${name/_RU/}"
+        url="${base}/download/${tag}/${asset}"
+        part=$(mktemp "${GEO_DIR}/.geo.XXXXXX") || return 1
+        sum=$(curl -fsSL --retry 3 --max-time 30 "${url}.sha256sum" 2>> "$LOG_FILE" | awk '{print $1}')
+        if [[ ! "$sum" =~ ^[0-9a-f]{64}$ ]] \
+            || ! curl -fsSL --retry 3 --speed-limit 1024 --speed-time 60 -o "$part" "$url" 2>> "$LOG_FILE"; then
+            rm -f "$part"
+            log "$(L "Не удалось скачать ${url}" "Failed to download ${url}")"
+            return 1
+        fi
+        if [[ "$(sha256_of "$part")" != "$sum" ]]; then
+            rm -f "$part"
+            log "$(L "SHA-256 ${asset} не совпадает с суммой из релиза ${tag}" "SHA-256 of ${asset} does not match the sum from the ${tag} release")"
+            return 1
+        fi
+        chmod 644 "$part"
+        mv -f "$part" "${GEO_DIR}/${name}" || return 1
+    done < <(geo_missing)
+    log "$(L "geo-файлы сверены с суммами SHA-256 релиза ${tag}" "geo files verified against the SHA-256 sums of the ${tag} release")"
 }
 
 verify_xui_files() {
@@ -2881,7 +3041,7 @@ import_db() {
     newer=$(py db-newer "${work}/x-ui.db" "$XUI_DB" 2>&1)
     if [[ -n "$newer" ]]; then
         rm -rf "$work"
-        log "$(L "База ${src} создана более новой версией 3x-ui, чем установленная v$("$XUI_BIN" -v 2> /dev/null):" "Database ${src} was created by a newer 3x-ui version than the installed v$("$XUI_BIN" -v 2> /dev/null):")"
+        log "$(L "База ${src} создана более новой версией 3x-ui, чем установленная $(xui_version):" "Database ${src} was created by a newer 3x-ui version than the installed $(xui_version):")"
         log_lines "  " <<< "$newer"
         log "$(L "Требуется 3x-ui той же версии, что на исходном сервере, или новее" "3x-ui of the same version as on the source server or newer is required")"
         return 1
@@ -2903,7 +3063,7 @@ import_db() {
     rm -rf "$work"
     [[ "$(json_get "$report" twofa_reset)" == true ]] && TWO_FA_RESET=1
     conf_unset XHTTP XHTTP_PORT XHTTP_PATH SUB_PATH PANEL_PATH XUI_USERNAME XUI_PASSWORD XUI_PASSWORD_HASH XUI_CREDENTIALS_PENDING \
-        HY2 CLIENT_NAME
+        XUI_FRESH_PENDING HY2 CLIENT_NAME
     IMPORTED_NOW=1
     log "$(L "База перенесена из ${src}" "Database moved from ${src}")"
     [[ "$(json_get "$report" kept)" != "[]" ]] && log "$(L "Ключи Reality сохранены: $(json_get "$report" kept)" "Reality keys kept: $(json_get "$report" kept)")"
@@ -2913,11 +3073,19 @@ import_db() {
 }
 
 apply_xui() {
-    if [[ ! -x "$XUI_BIN" ]]; then
+    if [[ ! -x "$XUI_BIN" || -n "$(conf_get XUI_VERIFY_PENDING)" ]]; then
+        [[ -s "$XUI_DB" ]] || conf_set XUI_FRESH_PENDING yes
         install_xui || return 1
-        XUI_INSTALLED_NOW=1
+    elif [[ "$XUI_UPDATE" -eq 1 ]]; then
+        update_xui || return 1
     fi
     verify_xui_files || return 1
+    if [[ -n "$(geo_missing)" ]]; then
+        install_geo || return 1
+        if xui_has_config; then
+            xui_restart || return 1
+        fi
+    fi
     if [[ -n "$IMPORT_DB" ]]; then
         import_db "$IMPORT_DB" || return 1
         IMPORT_DB=""
@@ -3148,7 +3316,7 @@ prepare_stub_site() {
         printf '%s\n' "$(L "${INDENT}Папка сайта-заглушки: ${dir}" "${INDENT}Decoy site folder: ${dir}")"
         printf '%s\n' "$(L "${INDENT}Можно положить туда index.html и фавиконку (favicon.ico, .svg или .png)." "${INDENT}index.html and a favicon (favicon.ico, .svg or .png) can be placed there.")"
         prompted
-        read -r -p "$(L "${INDENT}Enter — продолжить: " "${INDENT}Enter — continue: ")" || die "$(L "Ввод прерван." "Input interrupted.")"
+        read -r -p "$(L "${INDENT}Enter, чтобы продолжить: " "${INDENT}Press Enter to continue: ")" || die "$(L "Ввод прерван." "Input interrupted.")"
     fi
     for candidate in favicon.ico favicon.svg favicon.png; do
         if [[ -s "${dir}/${candidate}" ]]; then
@@ -3443,7 +3611,7 @@ check_panel() {
 }
 
 fresh_xui_token() {
-    [[ "$XUI_INSTALLED_NOW" -eq 1 && "$IMPORTED_NOW" -eq 0 ]]
+    [[ -n "$(conf_get XUI_FRESH_PENDING)" ]]
 }
 
 apply_panel() {
@@ -3466,10 +3634,11 @@ apply_panel() {
         xui_start
         return 1
     fi
-    if fresh_xui_token && ! py settings-set "$XUI_DB" "remarkTemplate=${REMARK_TEMPLATE}"; then
+    if fresh_xui_token && ! py settings-set "$XUI_DB" "remarkTemplate=${REMARK_TEMPLATE}" "restartXrayOnClientDisable=false"; then
         xui_start
         return 1
     fi
+    conf_unset XUI_FRESH_PENDING
     rm -f "$XUI_INSTALL_RESULT"
     if [[ -n "$(conf_get XUI_CREDENTIALS_PENDING)" ]]; then
         conf_set XUI_PASSWORD_HASH "$(py panel-user "$XUI_DB" password)"
@@ -3969,7 +4138,7 @@ final_config_checks() {
     if [[ "$(hy2_port_answer)" != 0 ]]; then
         if [[ "$(json_get "$summary" hy2.port)" == "$HY2_PORT" && "$(json_get "$summary" hy2.plain)" == true \
             && "$(json_get "$summary" hy2.reject_sni)" == true ]]; then
-            report_ok "$(L "config.json: Hysteria2 на ${HY2_PORT}/udp без маскировки, чужой SNI — отказ" "config.json: Hysteria2 on ${HY2_PORT}/udp without obfuscation, foreign SNI rejected")"
+            report_ok "$(L "config.json: Hysteria2 на ${HY2_PORT}/udp без маскировки, чужой SNI отклоняется" "config.json: Hysteria2 on ${HY2_PORT}/udp without obfuscation, foreign SNI rejected")"
         else
             report_fail "$(L "config.json: Hysteria2 не по эталону (порт $(json_get "$summary" hy2.port), без маскировки: $(json_get "$summary" hy2.plain), rejectUnknownSni: $(json_get "$summary" hy2.reject_sni))" "config.json: Hysteria2 does not match the reference (port $(json_get "$summary" hy2.port), without obfuscation: $(json_get "$summary" hy2.plain), rejectUnknownSni: $(json_get "$summary" hy2.reject_sni))")"
         fi
@@ -4009,7 +4178,7 @@ final_config_checks() {
 final_tls_checks() {
     local domain="$1" ip="$2" code body
     if dest_ready "$domain"; then
-        report_ok "$(L "${REALITY_TARGET}: PROXY protocol, TLS 1.3 + h2, свой сертификат, без SNI — отказ" "${REALITY_TARGET}: PROXY protocol, TLS 1.3 + h2, own certificate, rejection without SNI")"
+        report_ok "$(L "${REALITY_TARGET}: PROXY protocol, TLS 1.3 + h2, свой сертификат, подключения без SNI отклоняются" "${REALITY_TARGET}: PROXY protocol, TLS 1.3 + h2, own certificate, rejection without SNI")"
     else
         report_fail "$(L "${REALITY_TARGET} не годится в target Reality" "${REALITY_TARGET} is not suitable as the Reality target")"
     fi
@@ -4088,31 +4257,48 @@ final_http_checks() {
 }
 
 final_subscription_checks() {
-    local domain="$1" ip="$2" sub_id url out body meta code type endpoints hy2_port line
-    sub_id=$(json_get "$(xui_discover)" sub_id)
-    if [[ -z "$sub_id" ]]; then
+    local domain="$1" ip="$2" url out body meta code type endpoints hy2_port line sub email subs item kinds covered=" "
+    local -a wanted=("reality:VLESS Reality")
+    hy2_port=$(hy2_port_answer)
+    xhttp_enabled && wanted+=("xhttp:VLESS XHTTP")
+    [[ "$hy2_port" != 0 ]] && wanted+=("hy2:Hysteria2")
+    subs=$(json_lines "$(xui_discover)" subs)
+    if [[ -z "$subs" ]]; then
         report_fail "$(L "не найден клиент с subId" "no client with a subId found")"
         return
     fi
-    out=$(curl -sk --noproxy '*' --max-time 10 --resolve "${domain}:${PUBLIC_TLS_PORT}:${ip}" \
-        -w '\n%{http_code}|%{content_type}' "https://${domain}$(conf_get SUB_PATH)/${sub_id}")
-    body="${out%$'\n'*}"
-    meta="${out##*$'\n'}"
-    code="${meta%%|*}"
-    type="${meta#*|}"
-    if [[ "$code" != 200 || -z "$body" || "$type" == *text/html* ]]; then
-        report_fail "$(L "подписка через ${PUBLIC_TLS_PORT}: код ${code}, тип ${type}" "subscription through ${PUBLIC_TLS_PORT}: code ${code}, type ${type}")"
-        return
-    fi
-    endpoints=$(py sub-endpoints <<< "$body")
-    report_ok "$(L "подписка через ${PUBLIC_TLS_PORT}: 200, ссылки:" "subscription through ${PUBLIC_TLS_PORT}: 200, links:")"
-    py json-lines "{\"items\": ${endpoints}}" items | while IFS= read -r line; do
-        log "  $(json_get "$line" scheme)://…@$(json_get "$line" host):$(json_get "$line" port) $(json_get "$line" type) $(json_get "$line" security)"
+    while IFS= read -r sub; do
+        email=$(json_get "$sub" email)
+        kinds=" $(json_lines "$sub" kinds | tr '\n' ' ')"
+        covered+="${kinds# }"
+        out=$(curl -sk --noproxy '*' --max-time 10 --resolve "${domain}:${PUBLIC_TLS_PORT}:${ip}" \
+            -w '\n%{http_code}|%{content_type}' "https://${domain}$(conf_get SUB_PATH)/$(json_get "$sub" sub_id)")
+        body="${out%$'\n'*}"
+        meta="${out##*$'\n'}"
+        code="${meta%%|*}"
+        type="${meta#*|}"
+        if [[ "$code" != 200 || -z "$body" || "$type" == *text/html* ]]; then
+            report_fail "$(L "подписка клиента ${email} через ${PUBLIC_TLS_PORT}: код ${code}, тип ${type}" "subscription of client ${email} through ${PUBLIC_TLS_PORT}: code ${code}, type ${type}")"
+            continue
+        fi
+        endpoints=$(py sub-endpoints <<< "$body")
+        report_ok "$(L "подписка клиента ${email} через ${PUBLIC_TLS_PORT}: 200, ссылки:" "subscription of client ${email} through ${PUBLIC_TLS_PORT}: 200, links:")"
+        while IFS= read -r line; do
+            log "  $(json_get "$line" scheme)://…@$(json_get "$line" host):$(json_get "$line" port) $(json_get "$line" type) $(json_get "$line" security)"
+        done < <(json_lines "{\"items\": ${endpoints}}" items)
+        for item in "${wanted[@]}"; do
+            [[ "$kinds" == *" ${item%%:*} "* ]] || continue
+            if [[ "${item%%:*}" == hy2 ]]; then
+                py_expect_endpoint "$endpoints" hysteria2 "$domain" "$hy2_port" "" "${item#*:}"
+            else
+                py_expect_endpoint "$endpoints" vless "$domain" "$PUBLIC_TLS_PORT" "${item%%:*}" "${item#*:}"
+            fi
+        done
+    done <<< "$subs"
+    for item in "${wanted[@]}"; do
+        [[ "$covered" == *" ${item%%:*} "* ]] \
+            || report_warn "$(L "${item#*:}: у инбаунда нет клиентов с subId, ссылка в подписке не проверена" "${item#*:}: the inbound has no clients with a subId, the subscription link is not checked")"
     done
-    hy2_port=$(hy2_port_answer)
-    py_expect_endpoint "$endpoints" vless "$domain" "$PUBLIC_TLS_PORT" reality "VLESS Reality"
-    xhttp_enabled && py_expect_endpoint "$endpoints" vless "$domain" "$PUBLIC_TLS_PORT" xhttp "VLESS XHTTP"
-    [[ "$hy2_port" != 0 ]] && py_expect_endpoint "$endpoints" hysteria2 "$domain" "$hy2_port" "" "Hysteria2"
     url="https://${domain}$(conf_get SUB_PATH)/verify-fake-subid-00000000"
     code=$(http_code "$url" "${domain}:${PUBLIC_TLS_PORT}:${ip}")
     if [[ "$code" == 404 ]]; then
@@ -4290,7 +4476,7 @@ uninstall_xui() {
     systemctl disable --now x-ui > /dev/null 2>&1
     if [[ -s "$XUI_DB" ]]; then
         backup="/root/x-ui.db.$(date +%F-%H%M%S)"
-        cp -p "$XUI_DB" "$backup" || die "$(L "не удалось скопировать ${XUI_DB}" "failed to copy ${XUI_DB}")"
+        copy_db "$backup" || die "$(L "не удалось скопировать ${XUI_DB}" "failed to copy ${XUI_DB}")"
         log "$(L "копия базы: ${backup}" "database copy: ${backup}")"
     fi
     [[ "$files" == *"/etc/fail2ban/"* ]] && f2b=1
@@ -4301,7 +4487,7 @@ uninstall_xui() {
         systemctl restart fail2ban > /dev/null 2>&1
     fi
     conf_unset XHTTP XHTTP_PORT XHTTP_PATH SUB_PATH PANEL_PATH XUI_USERNAME XUI_PASSWORD XUI_PASSWORD_HASH \
-        XUI_CREDENTIALS_PENDING XUI_VERIFY_PENDING HY2 WARP CLIENT_NAME
+        XUI_CREDENTIALS_PENDING XUI_VERIFY_PENDING XUI_FRESH_PENDING HY2 WARP CLIENT_NAME
 }
 
 uninstall_nginx() {
@@ -4405,7 +4591,7 @@ read_components() {
             _rc_out+=("$n")
         done
         ((${#_rc_out[@]} > 0)) && return 0
-        printf '%s\n' "$(L "  Ожидаются номера 1–5." "  Expected numbers 1–5.")"
+        printf '%s\n' "$(L "  Ожидаются номера от 1 до 5." "  Expected numbers from 1 to 5.")"
     done
 }
 
@@ -4421,6 +4607,7 @@ run_uninstall() {
     init_log
     trap 'die "$(L "Прервано." "Interrupted.")"' INT TERM HUP
     conf_load
+    load_py_helper
     [[ -n "$(conf_get DOMAIN)" ]] || CONF[DOMAIN]=$(discover_domain)
     if [[ -z "$(conf_get CERT_FOLDER)" ]]; then
         folder=$(discover_cert_folder)
@@ -4530,8 +4717,8 @@ print_summary() {
     [[ "$TWO_FA_RESET" -eq 1 ]] && log "$(L "2FA:       отключена при импорте" "2FA:          disabled on import")"
     if grep -qF '<title>403 Forbidden</title>' "$(www_dir)/index.html" 2> /dev/null; then
         log ""
-        log "$(L "Сейчас на сайте страница 403. Свою заглушку — index.html и фавиконку — можно положить в $(www_dir)/" "The site now shows a 403 page. A custom decoy — index.html and a favicon — can be placed in $(www_dir)/")"
-        log "$(L "Заглушка — обычный небольшой сайт по теме домена: статические файлы в этой папке, без упоминаний VPN и прокси." "A decoy is an ordinary small site that fits the domain: static files in this folder, no mentions of VPN or proxy.")"
+        log "$(L "Сейчас на сайте страница 403. Свою заглушку (index.html и фавиконку) можно положить в $(www_dir)/" "The site now shows a 403 page. A custom decoy (index.html and a favicon) can be placed in $(www_dir)/")"
+        log "$(L "Для заглушки подойдёт обычный небольшой сайт по теме домена: статические файлы в этой папке, без упоминаний VPN и прокси." "A decoy is an ordinary small site that fits the domain: static files in this folder, no mentions of VPN or proxy.")"
     fi
     return 0
 }

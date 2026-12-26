@@ -28,8 +28,8 @@ sudo bash install.sh
 
 The first run asks for the language (Russian or English) and the type of installation:
 
-- **Standard** — VLESS Reality on 443 only. The domain and email are needed, everything else is filled in automatically.
-- **Extended** — XHTTP and Hysteria2 on top, exit through Cloudflare WARP, custom paths, panel username and password, moving an `x-ui.db` database.
+- **Standard**: VLESS Reality on 443 only. The domain and email are needed, everything else is filled in automatically.
+- **Extended**: XHTTP and Hysteria2 on top, exit through Cloudflare WARP, custom paths, panel username and password, moving an `x-ui.db` database.
 
 Answer the questions again:
 
@@ -70,7 +70,8 @@ Only 80/tcp, 443/tcp, 443/udp and SSH are open from the outside.
 |---|---|
 | Certificate | Let's Encrypt via acme.sh, ECDSA, HTTP-01 challenge through nginx (webroot `/var/www/acme`). Renewed by `/usr/local/sbin/cert-renew.sh`: cron runs it daily, and the certificate is renewed when less than 30 days are left. |
 | nginx | Listens on `127.0.0.1:7443`, TLS 1.3 and h2. The client address comes from Xray over PROXY protocol (`real_ip_header proxy_protocol`). Connections without SNI or with a foreign SNI are rejected (`ssl_reject_handshake`). XHTTP (`grpc_pass`), the subscription and the panel (`proxy_pass`, WebSocket) live on secret paths, everything else is the decoy site. On 80/tcp the domain is redirected to https, other requests get 444. |
-| 3x-ui | The panel listens on `127.0.0.1:2053` and is reachable only through nginx. The version tested with the script is installed; a newer one can be chosen in the extended installation. Files of the tested version are verified against SHA-256 sums built into the script. |
+| 3x-ui | The panel listens on `127.0.0.1:2053` and is reachable only through nginx. The version tested with the script is installed; a newer one can be chosen in the extended installation. Files of the tested version are verified against SHA-256 sums built into the script. On a new installation, disabling a client does not restart Xray (`restartXrayOnClientDisable` is off). |
+| Geo files | `geoip_RU.dat` and `geosite_RU.dat`. If they are missing next to Xray, the script downloads the latest [russia-v2ray-rules-dat](https://github.com/runetfreedom/russia-v2ray-rules-dat) release and verifies the files against its SHA-256 sums. |
 | 3x-ui ads | Always off: nginx returns an empty list for `/<panel path>/sponsors` and 404 for `/<panel path>/sponsors/`. |
 | VLESS Reality | 443/tcp, `xtls-rprx-vision`, fingerprint `firefox`, target `127.0.0.1:7443`, SNI is the domain, xver 1. |
 | VLESS XHTTP | Optional. `127.0.0.1`, `stream-one` mode, `trustedXForwardedFor`: `X-Real-IP`. In the subscription: `<domain>:443`, TLS, SNI is the domain, ALPN `h2`, fingerprint `firefox`. Default port 8081. |
@@ -108,7 +109,7 @@ The nginx and fail2ban packages are removed after a separate question. curl, ope
 Questions in order:
 
 1. Domain and email for Let's Encrypt.
-2. Path to `x-ui.db` — for moving a database, left empty for a fresh install.
+2. Path to `x-ui.db` for moving a database. It stays empty for a fresh install.
 3. 3x-ui version, if a newer one than the tested version is out.
 4. VLESS XHTTP and its internal port.
 5. Hysteria2.
@@ -121,7 +122,7 @@ Only the domain and email are required, everything else is generated if left emp
 
 A secret path is one or more parts separated by `/`, made of letters, digits, `-` and `_`. Paths must not match or be nested in each other.
 
-The internal XHTTP port is 8081 by default, 1024–65535 allowed.
+The internal XHTTP port is 8081 by default, values from 1024 to 65535 are allowed.
 
 ## Moving x-ui.db
 
@@ -155,21 +156,34 @@ At the end of installation and with `--check`, the script verifies that:
 - There are no connections to `127.0.0.1:443`.
 - `127.0.0.1:7443` accepts PROXY protocol, answers with TLS 1.3 and h2 using the domain certificate and rejects connections without SNI.
 - Public 443 rejects connections without SNI or with a foreign SNI and serves the certificate for the domain.
-- The site, panel and subscription open through 443, and the subscription contains all protocols.
+- The site, panel and subscription open through 443. For each protocol, the link is checked in the subscription of a client from its inbound.
 - nginx intercepts the 3x-ui ad request.
 - On 80/tcp, requests by IP or with a foreign Host are closed without a response, the domain gets a 301 to https, `/.well-known/acme-challenge/` is served.
-- acme.sh works through webroot and keeps the ec-256 key on renewal, `cert-renew.sh` is in root's cron.
+- acme.sh works through webroot and keeps the ec-256 key on renewal (`--check` verifies this for other domains too), `cert-renew.sh` is in root's cron.
+- `geoip_RU.dat` and `geosite_RU.dat` are next to Xray.
 - The Xray log has no warning about Reality not being on 443.
 - With the WARP exit, the `warp` outbound and the exit rule are in place.
 - ufw rules.
 
-If a path in the answers file differs from the 3x-ui database, `--check` shows a warning and checks against the database.
+Paths are checked against the 3x-ui database, even if the answers file has different ones.
 
 At the end of installation, the panel address, username, password and subscription link are printed.
 
 ## Re-running
 
 Each step compares the current state with the desired one and fixes only the differences. On a configured server a re-run changes nothing, and an interrupted installation continues where it stopped.
+
+## Updating 3x-ui
+
+If the server runs a 3x-ui version older than the one tested with the script, a normal run offers to update it. On `y` the script:
+
+1. Copies the database to `/etc/x-ui/x-ui.db.bak-<date>`.
+2. Runs the official `update.sh` of the tested 3x-ui version.
+3. Verifies the files against the SHA-256 sums and goes on with the remaining steps.
+
+Clients are disconnected during the update. The default answer is `n`, and the panel keeps its version. If the input is not from a terminal, the question is not asked and the version does not change either.
+
+Going back to the old version requires the database copy made before the update.
 
 ## Files on the server
 
@@ -189,4 +203,4 @@ Each step compares the current state with the desired one and fixes only the dif
 
 ## Credits
 
-[3x-ui](https://github.com/MHSanaei/3x-ui) · [Xray-core](https://github.com/XTLS/Xray-core) · [acme.sh](https://github.com/acmesh-official/acme.sh) · [nginx](https://nginx.org/)
+[3x-ui](https://github.com/MHSanaei/3x-ui) · [Xray-core](https://github.com/XTLS/Xray-core) · [acme.sh](https://github.com/acmesh-official/acme.sh) · [nginx](https://nginx.org/) · [russia-v2ray-rules-dat](https://github.com/runetfreedom/russia-v2ray-rules-dat)
